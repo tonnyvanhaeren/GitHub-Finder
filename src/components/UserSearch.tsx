@@ -1,30 +1,41 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import fetchGitHubUser from '../api/github';
+import { fetchGithubUser, searchGithubUser } from '../api/github';
 import UserCard from './UserCard';
 import RecentSearches from './RecentSearches';
+import SuggestionDropdown from './SuggestionDropdown';
+import { useDebounce } from 'use-debounce';
 
 const UserSearch = () => {
   const [username, setUsername] = useState('');
   const [submittedUsername, setSubmittedUsername] = useState('');
-  // const [recentUsers, setRecentUsers] = useState<string[]>(() => {
-  //   const stored = localStorage.getItem('recentUsers');
-  //   return stored ? JSON.parse(stored) : [];
-  // });
-  const [recentUsers, setRecentUsers] = useState<string[]>([]);
+  const [recentUsers, setRecentUsers] = useState<string[]>(() => {
+    const stored = localStorage.getItem('recentUsers');
+    return stored ? JSON.parse(stored) : [];
+  });
+  const [debouncedUsername] = useDebounce(username, 300);
+  const [showSuggestions, setShowSuggestions] = useState(false);
 
-  const { data, isLoading, isError, error } = useQuery({
+  // Query to fetch specific user
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['users', submittedUsername],
-    queryFn: () => fetchGitHubUser(submittedUsername),
+    queryFn: () => fetchGithubUser(submittedUsername),
     enabled: !!submittedUsername,
+  });
+
+  // Query to fetch suggestions for user search
+  const { data: suggestions } = useQuery({
+    queryKey: ['github-user-suggestions', debouncedUsername],
+    queryFn: () => searchGithubUser(debouncedUsername),
+    enabled: debouncedUsername.length > 1,
   });
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = username.trim();
     if (!trimmed) return;
-
     setSubmittedUsername(trimmed);
+    setUsername('');
 
     setRecentUsers((prev) => {
       const updated = [trimmed, ...prev.filter((u) => u !== trimmed)];
@@ -32,15 +43,50 @@ const UserSearch = () => {
     });
   };
 
+  useEffect(() => {
+    localStorage.setItem('recentUsers', JSON.stringify(recentUsers));
+  }, [recentUsers]);
+
   return (
     <>
       <form onSubmit={handleSubmit} className='form'>
-        <input
-          type='text'
-          placeholder='Enter Github Username...'
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-        />
+        <div className='dropdown-wrapper'>
+          <input
+            type='text'
+            placeholder='Enter GitHub Username...'
+            value={username}
+            onChange={(e) => {
+              const val = e.target.value;
+              setUsername(val);
+              setShowSuggestions(val.trim().length > 1);
+            }}
+          />
+
+          {showSuggestions && suggestions?.length > 0 && (
+            <SuggestionDropdown
+              suggestions={suggestions}
+              show={showSuggestions}
+              onSelect={(selected) => {
+                setUsername(selected);
+                setShowSuggestions(false);
+
+                if (submittedUsername !== selected) {
+                  setSubmittedUsername(selected);
+                } else {
+                  refetch();
+                }
+
+                setRecentUsers((prev) => {
+                  const updated = [
+                    selected,
+                    ...prev.filter((u) => u !== selected),
+                  ];
+                  return updated.slice(0, 5);
+                });
+              }}
+            />
+          )}
+        </div>
         <button type='submit'>Search</button>
       </form>
 
